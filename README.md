@@ -43,7 +43,7 @@ demos.
 | Directory | Stack | Status |
 | --- | --- | --- |
 | [python-service/](python-service/) | FastAPI, PostgreSQL, Redis, RabbitMQ | Working implementation: tests, Docker Compose, Locust load tests, chaos-tested outbox, and a full write-up |
-| [java-service/](java-service/) | Java | Placeholder, not implemented yet |
+| [java-service/](java-service/) | Java | Dropped — not planned; python-service is the one real implementation |
 
 **Start with [python-service/README.md](python-service/README.md).** It has
 the architecture, how to run it, and every recorded result. Run Compose and
@@ -118,8 +118,7 @@ Full detail: [python-service/docs/failure-modes.md](python-service/docs/failure-
 
 ## <img src="assets/icons/scale.svg" width="24" height="24" align="middle">&nbsp; License
 
-MIT. See [LICENSE](LICENSE). `java-service` is a placeholder until the Java
-implementation lands.
+MIT. See [LICENSE](LICENSE). `java-service` is dropped and not planned; see its own README.
 
 ## <img src="assets/icons/user.svg" width="24" height="24" align="middle">&nbsp; Author
 
