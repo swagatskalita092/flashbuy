@@ -62,8 +62,17 @@ def _identity_key(identity: str) -> str:
 async def record_join_attempt(
     redis: Redis, identity: str, now: float | None = None
 ) -> list[float]:
-    """Record one join attempt for `identity` (the client IP) and return its
-    recent timestamps, oldest first, trimmed to the sliding window.
+    """Record one join attempt for `identity` and return its recent
+    timestamps, oldest first, trimmed to the sliding window.
+
+    `identity` is the caller's choice. app/routes/waiting_room.py passes
+    "{ip}:{buyer_id}" -- not the IP alone -- because scoring by IP alone
+    conflates distinct real buyers behind a shared address (office/campus
+    NAT, a mobile carrier) with a single script. Keying on the pair means a
+    script has to reuse the same buyer_id from the same IP across requests
+    to be tracked at all; one that rotates either per request evades this
+    signal entirely (a real, undocumented-elsewhere limitation, recorded
+    here and in docs/bot_detection.md).
 
     A Redis sorted set scored by the timestamp itself: ZADD to record (member
     is timestamp+a random suffix so same-millisecond joins from a flooding

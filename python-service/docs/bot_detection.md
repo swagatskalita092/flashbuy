@@ -18,12 +18,25 @@ with the same count and span, passes both.
 
 What count misses is **regularity**. A human's inter-arrival times carry
 real jitter (network latency, think time, getting distracted, a second
-tab). A scripted `sleep(N)` loop does not. `app/bot_detection.py` tracks each
-identity's (the client IP's) recent join timestamps in a short Redis sliding
-window (`BOT_TIMING_WINDOW_SECONDS`, default 120s) and scores the resulting
+tab). A scripted `sleep(N)` loop does not. `app/bot_detection.py` tracks a
+short Redis sliding window of recent join timestamps per identity
+(`BOT_TIMING_WINDOW_SECONDS`, default 120s) and scores the resulting
 interval pattern -- mean interval, coefficient of variation (`std/mean`,
 the actual regularity signal), count, and minimum interval -- with a small
 logistic-regression classifier.
+
+**Identity is `{ip}:{buyer_id}`, not the IP alone.** The first version of
+this feature keyed on IP only and had a real, confirmed false-positive bug:
+`tests/test_waiting_room.py::test_admission_admits_buyers_over_multiple_ticks`
+joins 5 different buyers rapid-fire from one test-client IP, and scoring by
+IP alone flagged them as a single bot -- exactly the shape of a real false
+positive (an office or campus NAT, a mobile carrier) a from-IP-only signal
+would produce in production. Keying on the `(ip, buyer_id)` pair instead
+fixed it: distinct buyer_ids behind one IP are tracked separately, and a
+script still has to reuse the same buyer_id from the same IP across
+requests to be caught by this signal at all. A script that rotates either
+field per request evades it -- a second, now-documented limitation on top
+of the jittered-timing one below.
 
 ## How the model is trained and what it actually measures
 
@@ -87,8 +100,8 @@ a sufficiently adversarial client can always add noise.
   scores with plain-Python arithmetic -- no numpy/scikit-learn at runtime),
   `score_join_attempt` (the one call the route makes).
 - `app/routes/waiting_room.py` -- `POST /waiting-room/join` calls
-  `score_join_attempt` for the client IP *after* the existing rate-limit
-  check passes. Fewer than 4 recorded timestamps returns `None` ("not
+  `score_join_attempt` for the `{ip}:{buyer_id}` pair *after* the existing
+  rate-limit check passes. Fewer than 4 recorded timestamps returns `None` ("not
   enough history"), which is never treated as a flag -- a buyer's first
   couple of joins of the sale are never scored as bots on no evidence. A
   score at or above the model's threshold is rejected the same way a

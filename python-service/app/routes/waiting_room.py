@@ -84,8 +84,16 @@ async def join_waiting_room(
 
             # Timing-regularity check (app/bot_detection.py): the count-based
             # bucket above cannot see a scalper paced just under its own limit.
+            # Keyed on (ip, buyer_id) together, not ip alone: scoring by IP
+            # alone conflated distinct real buyers behind one shared address
+            # (office/campus NAT, a mobile carrier) with a single script --
+            # confirmed as a real false positive by
+            # tests/test_waiting_room.py::test_admission_admits_buyers_over_multiple_ticks,
+            # which joins 5 different buyer_ids rapid-fire from one test-client
+            # IP and must not have any of them flagged.
             # None means "not enough history yet" -- never treated as a flag.
-            bot_score = await score_join_attempt(redis, ip)
+            bot_identity = f"{ip}:{payload.buyer_id}"
+            bot_score = await score_join_attempt(redis, bot_identity)
             if bot_score is not None:
                 record_bot_score(bot_score)
                 if bot_score >= (await _bot_threshold()):
