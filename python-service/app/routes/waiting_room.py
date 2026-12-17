@@ -9,12 +9,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.bot_detection import score_join_attempt
 from app.capacity import is_transient_backend_error, service_unavailable
 from app.db import get_db
 from app.models import Product
 from app.metrics import (
     join_latency_seconds,
     observe_latency,
+    record_bot_score,
     record_rejection,
     sse_connection_closed,
     sse_connection_opened,
@@ -32,6 +34,14 @@ from app.waiting_room import (
 router = APIRouter(prefix="/waiting-room", tags=["waiting-room"])
 
 SSE_HEARTBEAT_SECONDS = 18
+
+
+async def _bot_threshold() -> float:
+    """Local import so a missing/corrupt model file only breaks this one
+    lookup, not the whole routes module at import time."""
+    from app.bot_detection import get_scorer
+
+    return get_scorer().threshold
 
 
 def client_ip(request: Request) -> str:
@@ -62,14 +72,28 @@ async def join_waiting_room(
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="product not found")
 
             redis = await get_redis()
+            ip = client_ip(request)
             allowed, reason = await allow_waiting_room_join(
-                redis, payload.buyer_id, client_ip(request)
+                redis, payload.buyer_id, ip
             )
             if not allowed:
                 record_rejection("rate_limited")
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=reason
                 )
+
+            # Timing-regularity check (app/bot_detection.py): the count-based
+            # bucket above cannot see a scalper paced just under its own limit.
+            # None means "not enough history yet" -- never treated as a flag.
+            bot_score = await score_join_attempt(redis, ip)
+            if bot_score is not None:
+                record_bot_score(bot_score)
+                if bot_score >= (await _bot_threshold()):
+                    record_rejection("bot_suspected")
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail="join timing pattern flagged as automated",
+                    )
 
             return await join_queue(redis, str(payload.product_id), payload.buyer_id)
         except HTTPException:

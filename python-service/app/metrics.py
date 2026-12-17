@@ -78,6 +78,15 @@ checkouts_rejected_total = Counter(
     ["reason"],
 )
 
+bot_score_observed = Histogram(
+    "flashbuy_bot_score_observed",
+    "P(bot) from the join-timing classifier (app/bot_detection.py) for every "
+    "scored join attempt, not just flagged ones. Bucketed around the deployed "
+    "0.85 threshold so a dashboard shows the real score distribution, not just "
+    "the flag rate -- useful for re-tuning the threshold against live traffic.",
+    buckets=(0.1, 0.3, 0.5, 0.7, 0.8, 0.85, 0.9, 0.95, 0.99, 1.0),
+)
+
 
 @contextmanager
 def observe_latency(histogram: Histogram) -> Iterator[None]:
@@ -122,3 +131,9 @@ def record_success() -> None:
 def record_rejection(reason: str) -> None:
     """reason is a short enum-like label so Grafana can stack them without parsing log text."""
     checkouts_rejected_total.labels(reason=reason).inc()
+
+
+def record_bot_score(score: float) -> None:
+    """Every scored join attempt, bot-flagged or not, so the histogram reflects
+    the real traffic mix rather than only the attempts that got rejected."""
+    bot_score_observed.observe(score)

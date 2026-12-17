@@ -18,6 +18,7 @@ Finding #4: Frozen Leader and Fencing Tokens
 2026-10-22: README results alignment and CI
 The Two-Language Expansion
 Phase 6: Durable Event Delivery (Implemented)
+Phase 7: Bot/Scalper Detection at Admission
 Engineering Principles Applied Throughout
 Appendix: Full Commit Timeline
 
@@ -411,6 +412,30 @@ This phase would not be considered complete merely because messages are flowing 
 6.8 Why this was deferred, and why it was picked up when it was
 
 This section originally explained why Phase 6 was *not* being started yet: the project's higher-leverage work at the time was getting the already-complete backend represented accurately on a resume and portfolio site, not adding more engineering. That reasoning is kept here because it was the right call at the time, not a mistake later corrected. Phase 6 was picked back up once that lower-effort, higher-immediate-payoff work (the reproducibility.md fix, the public GitHub Pages story site, the frontend) was already done. That is exactly the ordering this section originally argued for, not an exception to it.
+
+<a name="phase-7"></a>
+
+Phase 7: Bot/Scalper Detection at Admission
+
+7.1 The problem this phase addresses
+
+The existing per-buyer and per-IP token buckets (app/rate_limit.py) reject an identity that joins the waiting room too many times in a window. They say nothing about an identity that joins the right number of times at suspiciously regular intervals -- a scalper script paced just under the limit is, by request count alone, indistinguishable from a human who refreshed a similar number of times.
+
+7.2 Why timing regularity, not request count
+
+A human's inter-arrival times between join attempts carry real jitter: network latency, think time, getting distracted, a second browser tab. A scripted sleep(N) loop does not. The feature engineered is the coefficient of variation of inter-arrival times (std/mean) alongside mean interval, count, and minimum interval -- four numbers computed from a short Redis sliding window of an identity's (the client IP's) recent join timestamps.
+
+7.3 Synthetic data, training, and the real numbers
+
+scripts/train_bot_detector.py generates four archetypes (human, flooding "burst" bot, "patient scalper" paced at the existing rate limiter's own boundary, and "jittered bot" that deliberately randomizes its sleep to mimic human jitter), trains a StandardScaler + class-balanced LogisticRegression on a 70/30 split, and prints the evaluation. Test-set accuracy 0.891, ROC-AUC 0.967. At the default 0.5 decision boundary, 12% of synthetic humans were flagged -- too costly for a feature that can tighten a real buyer's rate limit mid-sale. A threshold scan over the same held-out test set picked 0.85, the lowest threshold with human false-positive rate <=2%; at that threshold the flooding and patient-scalper archetypes are caught 100% of the time (the two cases the existing rate limiter structurally cannot see), and the jittered-bot archetype is caught ~7% of the time.
+
+7.4 Known limitation, recorded rather than hidden
+
+A bot author who deliberately randomizes sleep() to mimic human jitter produces a timing pattern statistically close to a real human's, because it is built from the same jitter distribution. tests/test_bot_detection.py::TestJitteredBotIsADocumentedBlindSpot asserts this directly: a jittered-bot sequence scores below the deployed threshold, documented as a miss. This is not presented as a solved problem. Full detail: docs/bot_detection.md.
+
+7.5 What actually shipped
+
+app/bot_detection.py (sliding-window recording, feature extraction, a plain-JSON-weights logistic-regression scorer with zero numpy/scikit-learn runtime dependency), wired into POST /waiting-room/join in app/routes/waiting_room.py after the existing rate-limit check, with a distinct rejection reason (bot_suspected) from rate_limited so the two controls are observable separately in flashbuy_checkouts_rejected_total. A new flashbuy_bot_score_observed histogram records every scored attempt, not just flagged ones, so the threshold can be re-tuned against real traffic later. tests/test_bot_detection.py: the naive-baseline-vs-real-classifier adversarial proof, the minimum-sample-size guard (fewer than 4 timestamps must return "unknown," never a guess), the burst-bot catch, the documented jittered-bot miss, and a test pinned to the real JOIN_LIMIT_PER_IP_PER_MINUTE constant. Not yet done: a dedicated Locust user class exercising this path under concurrent load (the existing locustfile.py's human traffic is already jittered, which is not the scenario this feature targets).
 
 <a name="principles"></a>
 

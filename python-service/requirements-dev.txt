@@ -1,0 +1,6 @@
+# Training-only dependencies for scripts/train_bot_detector.py.
+# Not part of the running app: app/bot_detection.py scores with plain-Python
+# arithmetic over the JSON weights this script writes (app/bot_model.json),
+# so the FastAPI image never needs numpy or scikit-learn installed.
+numpy==2.3.4
+scikit-learn==1.7.2

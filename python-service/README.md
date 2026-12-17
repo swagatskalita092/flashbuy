@@ -8,7 +8,7 @@
 ![License](https://img.shields.io/badge/license-MIT-2563EB?style=for-the-badge&labelColor=111827)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24279725-f97316?style=for-the-badge&labelColor=111827)](https://doi.org/10.5281/zenodo.24279725)
 
-[Repo root](../README.md) &nbsp;|&nbsp; [Engineering journal](docs/ENGINEERING_JOURNAL.md) &nbsp;|&nbsp; [Load test results](docs/load_test_results.md) &nbsp;|&nbsp; [Failure modes](docs/failure-modes.md) &nbsp;|&nbsp; [Reproducibility](docs/reproducibility.md)
+[Repo root](../README.md) &nbsp;|&nbsp; [Engineering journal](docs/ENGINEERING_JOURNAL.md) &nbsp;|&nbsp; [Load test results](docs/load_test_results.md) &nbsp;|&nbsp; [Failure modes](docs/failure-modes.md) &nbsp;|&nbsp; [Bot detection](docs/bot_detection.md) &nbsp;|&nbsp; [Reproducibility](docs/reproducibility.md)
 
 <br>
 
@@ -31,6 +31,7 @@ FlashBuy is a flash-sale checkout backend. It sells a limited number of units un
 | [How to test it](#how-to-test-it) | Automated tests, the manual buyer flow, and load tests |
 | [Results](#results) | The committed 500-user Locust run, numbers and all |
 | [Limitations](#limitations-and-what-i-would-do-differently) | What the 2,000 and 5,000-user attempts actually showed |
+| [Bot/scalper detection](docs/bot_detection.md) | Timing-regularity classifier at admission, the real precision/recall numbers, and its documented blind spot |
 
 ## <img src="../assets/icons/bar-chart.svg" width="24" height="24" align="middle">&nbsp; Headline numbers
 
