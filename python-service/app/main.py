@@ -14,6 +14,7 @@ from app.db import SessionLocal, apply_schema, engine
 from app.redis_client import close_redis, get_redis
 from app.reservations import expire_reservations
 from app.routes.checkout import router as checkout_router
+from app.routes.ops import router as ops_router
 from app.routes.orders import router as orders_router
 from app.routes.products import router as products_router
 from app.routes.waiting_room import router as waiting_room_router
@@ -114,6 +115,7 @@ app.include_router(products_router)
 app.include_router(checkout_router)
 app.include_router(orders_router)
 app.include_router(waiting_room_router)
+app.include_router(ops_router)
 
 
 @app.exception_handler(Exception)

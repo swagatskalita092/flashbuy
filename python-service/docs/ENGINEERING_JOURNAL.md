@@ -19,6 +19,7 @@ Finding #4: Frozen Leader and Fencing Tokens
 The Two-Language Expansion
 Phase 6: Durable Event Delivery (Implemented)
 Phase 7: Bot/Scalper Detection at Admission
+Phase 8: Grounded LLM Features (Ticket Explainer + Incident Briefing)
 Engineering Principles Applied Throughout
 Appendix: Full Commit Timeline
 
@@ -440,6 +441,30 @@ The first version keyed the timing signal on the client IP alone. Running the fu
 7.6 What actually shipped
 
 app/bot_detection.py (sliding-window recording, feature extraction, a plain-JSON-weights logistic-regression scorer with zero numpy/scikit-learn runtime dependency), wired into POST /waiting-room/join in app/routes/waiting_room.py after the existing rate-limit check, with a distinct rejection reason (bot_suspected) from rate_limited so the two controls are observable separately in flashbuy_checkouts_rejected_total. A new flashbuy_bot_score_observed histogram records every scored attempt, not just flagged ones, so the threshold can be re-tuned against real traffic later. tests/test_bot_detection.py: the naive-baseline-vs-real-classifier adversarial proof, the minimum-sample-size guard (fewer than 4 timestamps must return "unknown," never a guess), the burst-bot catch, the documented jittered-bot miss, and a test pinned to the real JOIN_LIMIT_PER_IP_PER_MINUTE constant. Not yet done: a dedicated Locust user class exercising this path under concurrent load (the existing locustfile.py's human traffic is already jittered, which is not the scenario this feature targets).
+
+<a name="phase-8"></a>
+
+Phase 8: Grounded LLM Features (Ticket Explainer + Incident Briefing)
+
+8.1 Why this phase exists
+
+Phase 7 added classical ML (a logistic-regression timing classifier). This phase adds the thing that was still missing: an actual LLM-generation feature, with the actual failure class that comes with one -- a confident, well-formatted answer that is simply wrong. Two features share one grounding pipeline: GET /waiting-room/explain/{ticket_id} narrates a ticket's real status; GET /ops/incident-briefing narrates a plain-English on-call summary from the same numbers GET /metrics already serves.
+
+8.2 The shared risk and the independent check
+
+app/llm_grounding.py's generate_grounded() is the common piece both features call. Every standalone number the model's output contains is extracted and must equal one of the real facts the caller supplied; if any does not, the generated text is never returned, and a deterministic, templated fallback built from the same real facts is shipped instead. The check re-derives grounding from the real source data independently of whatever produced the candidate text -- not the model grading its own answer.
+
+8.3 The adversarial proof
+
+tests/test_ai_features.py: a deliberately broken generator (a plain Python function standing in for a model call) fabricates a specific wrong number for each feature -- an invented queue position, an invented wait time, an invented root-cause percentage. Run through the real verifier, proven caught in every case (the fabricated number never reaches the caller). A genuinely grounded fake generator is then proven to pass through unmodified. No network call or API key in any test -- the real third-party call is a thin adapter behind the same injection point the tests use for fakes.
+
+8.4 Known limitations, recorded rather than hidden
+
+A cause or reason stated in prose with no number attached is not caught by this verifier -- it catches fabricated quantities, not fabricated reasoning. No ANTHROPIC_API_KEY configured means both features always return the deterministic fallback (llm_available: false in the response), treated as expected behavior, not a bug. GET /ops/incident-briefing has no authentication, the same as the existing GET /metrics it reads from -- documented as a gap a real deployment would need to close for both endpoints together, not assumed away. Full detail: docs/ai_features.md.
+
+8.5 What actually shipped
+
+app/llm_grounding.py, app/ticket_explainer.py, app/incident_briefing.py, the new app/routes/ops.py router registered in app/main.py, GET /waiting-room/explain/{ticket_id} added to app/routes/waiting_room.py, anthropic==2.22.0 added to requirements.txt (lazy-imported, not required by any test), and tests/test_ai_features.py. Not yet done: the real _real_generate adapter has not been exercised against a live Anthropic API call in this repo -- no key was configured for a live run, recorded as a known gap.
 
 <a name="principles"></a>
 

@@ -24,6 +24,7 @@ from app.metrics import (
 from app.rate_limit import allow_waiting_room_join
 from app.redis_client import get_pubsub_redis, get_redis
 from app.schemas import WaitingRoomJoinRequest, WaitingRoomStatusOut
+from app.ticket_explainer import explain_ticket_status
 from app.waiting_room import (
     admission_channel,
     admission_event_payload,
@@ -125,6 +126,32 @@ async def waiting_room_status(ticket_id: uuid.UUID) -> dict:
     if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ticket not found")
     return result
+
+
+@router.get("/explain/{ticket_id}")
+async def waiting_room_explain(ticket_id: uuid.UUID) -> dict:
+    """Plain-English status for one ticket, grounded in the real fetched
+    state (app/ticket_explainer.py). An LLM call if ANTHROPIC_API_KEY is
+    configured; a deterministic, always-correct templated sentence
+    otherwise or if the model's answer can't be verified grounded -- this
+    endpoint never ships a fabricated position or ETA.
+    """
+    try:
+        redis = await get_redis()
+        status_dict = await get_ticket_status(redis, str(ticket_id))
+    except Exception as exc:
+        if is_transient_backend_error(exc):
+            raise service_unavailable(exc) from exc
+        raise
+    if status_dict is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ticket not found")
+    result = explain_ticket_status(status_dict)
+    return {
+        "ticket_id": str(ticket_id),
+        "explanation": result.text,
+        "ai_generated": result.grounded,
+        "llm_available": result.llm_available,
+    }
 
 
 def _sse_data(payload: str) -> str:
