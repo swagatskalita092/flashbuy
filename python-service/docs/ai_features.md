@@ -2,7 +2,7 @@
 
 Added **2026-12-17**. Two LLM-powered features, sharing one grounding
 pipeline (`app/llm_grounding.py`). Both are the kind of feature
-`project-blueprint`'s `adversarial-ai-testing` skill was written for: a
+the Fullproof Project Toolkit's `adversarial-ai-testing` skill was written for: a
 generation step whose failure mode is a confident, well-formatted answer
 that is simply wrong, not a crash or a 500.
 

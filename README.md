@@ -42,8 +42,8 @@ demos.
 
 | Directory | Stack | Status |
 | --- | --- | --- |
-| [python-service/](python-service/) | FastAPI, PostgreSQL, Redis, RabbitMQ | Working implementation: tests, Docker Compose, Locust load tests, chaos-tested outbox, and a full write-up |
-| [java-service/](java-service/) | Java | Dropped — not planned; python-service is the one real implementation |
+| [python-service/](python-service/) | FastAPI, PostgreSQL, Redis, RabbitMQ | Working implementation: tests, Docker Compose, Locust load tests, chaos-tested outbox, bot detection, number-checked AI explanations, and a full write-up |
+| [java-service/](java-service/) | Java | Dropped, not planned; python-service is the one real implementation |
 
 **Start with [python-service/README.md](python-service/README.md).** It has
 the architecture, how to run it, and every recorded result. Run Compose and
@@ -113,7 +113,7 @@ Full detail: [python-service/docs/failure-modes.md](python-service/docs/failure-
 
 | Gap | Status |
 | --- | --- |
-| `outbox_events` and `inbox_events` grow without bound | **Fixed for the outbox side.** `app/outbox_retention.py`, tested against real Postgres (28/28 tests pass). `inbox_events` has the identical gap, not yet addressed. |
+| `outbox_events` and `inbox_events` grow without bound | **Fixed for the outbox side.** `app/outbox_retention.py`, tested against real Postgres in CI. `inbox_events` has the identical gap, not yet addressed. |
 | The outbox publisher is safe today only because exactly one instance runs | **Not fixed.** Documented as a scaling ceiling in the current design, not a bug in the system as it runs today. |
 
 ## <img src="assets/icons/scale.svg" width="24" height="24" align="middle">&nbsp; License

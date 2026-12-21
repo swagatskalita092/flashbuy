@@ -1,6 +1,6 @@
 """Adversarial tests for app/llm_grounding.py, app/ticket_explainer.py, and
 app/incident_briefing.py -- the same discipline as
-tests/test_bot_detection.py and project-blueprint's adversarial-ai-testing
+tests/test_bot_detection.py and the Fullproof toolkit's adversarial-ai-testing
 skill, applied to this app's first real LLM-generation features.
 
 Real scenario 2 (GroundedAsk's RAG grounding was scenario 1): a broken,

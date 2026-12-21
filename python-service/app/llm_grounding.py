@@ -1,5 +1,5 @@
 """Shared grounded-generation pipeline: the same discipline codified in
-project-blueprint's adversarial-ai-testing skill, applied here for real.
+Fullproof Project Toolkit's adversarial-ai-testing skill, applied here for real.
 
 Two FlashBuy features (app/ticket_explainer.py, app/incident_briefing.py)
 turn real system state into a plain-English narrative with an LLM. Both have
