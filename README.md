@@ -27,23 +27,19 @@
 
 ## <img src="assets/icons/book-open.svg" width="24" height="24" align="middle">&nbsp; What this is
 
-This repository holds **two independent implementations** of the same
-flash-sale checkout problem: sell a limited number of units under heavy
-concurrent demand without overselling, using a waiting room, row-level locks,
-idempotency keys, and reservation expiry. Then, past the sale itself, each
-implementation has to get a confirmed order to a completely separate
-fulfillment service **reliably**, using a transactional outbox instead of a
-shared database.
-
-The implementations are meant to be compared under **identical load-test
-scenarios** (same journey, same stock, same Locust shape), so concurrency and
-capacity behavior can be judged across stacks rather than as two unrelated
-demos.
+FlashBuy is a Python backend for one flash-sale checkout problem: sell a
+limited number of units under heavy concurrent demand without overselling,
+using a waiting room, row-level locks, idempotency keys, and reservation
+expiry. Then, past the sale itself, it has to get each confirmed order to a
+completely separate fulfillment service **reliably**, using a transactional
+outbox instead of a shared database.
 
 | Directory | Stack | Status |
 | --- | --- | --- |
 | [python-service/](python-service/) | FastAPI, PostgreSQL, Redis, RabbitMQ | Working implementation: tests, Docker Compose, Locust load tests, chaos-tested outbox, bot detection, number-checked AI explanations, and a full write-up |
-| [java-service/](java-service/) | Java | Dropped, not planned; python-service is the one real implementation |
+| [fulfillment-service/](fulfillment-service/) | Python, PostgreSQL, RabbitMQ | Separate service with its own database that receives confirmed orders and ignores duplicates |
+| [frontend/](frontend/) | React, TypeScript, Vite | Small demo page for the buyer flow, connected to the local backend |
+| [java-service/](java-service/) | None | Empty. A Java version was once planned and then dropped; only this README note is kept |
 
 **Start with [python-service/README.md](python-service/README.md).** It has
 the architecture, how to run it, and every recorded result. Run Compose and
@@ -118,7 +114,7 @@ Full detail: [python-service/docs/failure-modes.md](python-service/docs/failure-
 
 ## <img src="assets/icons/scale.svg" width="24" height="24" align="middle">&nbsp; License
 
-MIT. See [LICENSE](LICENSE). `java-service` is dropped and not planned; see its own README.
+MIT. See [LICENSE](LICENSE).
 
 ## <img src="assets/icons/user.svg" width="24" height="24" align="middle">&nbsp; Author
 

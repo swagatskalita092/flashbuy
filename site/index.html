@@ -374,7 +374,6 @@ flowchart TB
       <li><strong>No auth on any endpoint.</strong> Every route is open. Fine for a load-testing demo, not fine for anything real.</li>
       <li><strong>Caddy has no upstream timeout.</strong> During the Oct 4 freeze/resume drill it kept routing to a frozen replica for about a minute before giving up. The fencing fix made that window safe, not short.</li>
       <li><strong>Single Postgres instance.</strong> No replica, no failover story for the database itself, only for the app layer.</li>
-      <li><strong>java-service is an empty placeholder.</strong> The repo is structured for a second-language comparison under the same load-test shape; it hasn't been built yet.</li>
       <li><strong>Confirm is not a real payment.</strong> The checkout flow proves reservation correctness under load, not a payment integration.</li>
     </ul>
   </section>

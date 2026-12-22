@@ -119,7 +119,7 @@ export function App() {
           <span className="brand-description">CHECKOUT CONTROL</span>
         </div>
         <div className="header-meta">
-          <span>REGION EU-WEST-1</span>
+          <span>LOCAL DEMO</span>
           <span>{clock} UTC</span>
         </div>
       </header>

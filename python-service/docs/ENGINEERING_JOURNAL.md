@@ -35,6 +35,8 @@ Tolerate retries safely. Real clients retry on timeouts. A retried request must 
 Stay responsive under load that is orders of magnitude larger than steady-state traffic. The system has to survive a spike, not just handle average load gracefully.
 0.2 Why FlashBuy was scoped as two independent implementations
 
+> Update, December 2026: the Java version was dropped before any code was written. The text below is the original reasoning, kept as history. `python-service/` is the only implementation.
+
 FlashBuy is deliberately structured as two unrelated codebases solving the identical problem under identical load-test conditions: python-service/ (FastAPI, complete) and java-service/ (in progress, built independently by a collaborator). This was not the original plan. It emerged from a practical constraint: a collaborator wanted to contribute but only in Java, and neither party wanted to learn the other's stack mid-project. Rather than force a compromise, the repository was restructured so each implementation stands alone, sharing nothing but the problem statement and the Locust test scenarios used to evaluate them. This means any future comparison between the two is a comparison of architecture and language, not of who-wrote-more-code.
 
 0.3 Goals and explicit non-goals
@@ -353,6 +355,8 @@ Ground rules
 Neither implementation borrows code, patterns, or infrastructure from the other. No shared database, no shared runtime, no hybrid request flow between them. The only thing they share is the problem statement and the intent to eventually be evaluated under identical Locust load-test scenarios, so that any future comparison is a comparison of architectural and language choices, not a comparison confounded by one implementation reusing the other's groundwork.
 
 Current status
+
+> Update, December 2026: dropped. No Java code was written.
 
 python-service/ is complete, as documented across Phases 1 through 5.5 above. java-service/ remains a placeholder README ("Java implementation in progress"); the collaborator has not yet begun active work. The complete problem breakdown (row-level locking and idempotency design, the waiting-room and rate-limiting design, the push-based admission design, and now the multi-instance leader-election design) is queued to be handed off once that work begins in earnest.
 
