@@ -470,6 +470,16 @@ A cause or reason stated in prose with no number attached is not caught by this 
 
 app/llm_grounding.py, app/ticket_explainer.py, app/incident_briefing.py, the new app/routes/ops.py router registered in app/main.py, GET /waiting-room/explain/{ticket_id} added to app/routes/waiting_room.py, anthropic==2.22.0 added to requirements.txt (lazy-imported, not required by any test), and tests/test_ai_features.py. Not yet done: the real _real_generate adapter has not been exercised against a live Anthropic API call in this repo -- no key was configured for a live run, recorded as a known gap.
 
+Phase 9: Attacking the queue (25 December 2026)
+
+Every earlier test asked whether stock can go below zero. None asked whether one buyer can take all of it. A review done with AI help sent ten parallel checkouts with one admission token, and all ten succeeded while the 53 existing tests stayed green.
+
+Root cause: the token was read in one step and deleted in a later one. This is the same check-then-act mistake as the Phase 1 oversell and the frozen leader, in a third place. The token test used the token once, so it could not see it.
+
+The fix puts the token on the order row in a unique column, so PostgreSQL decides. Three more holes from the same review are closed: the test header that skipped the queue, the made-up client address, and confirming an order by its id alone. Details are in docs/failure-modes.md, 7 and 8.
+
+Checked with 12 new tests (65 in total). Each protection was removed once, and every time at least one new test failed. The attack was also repeated against three replicas behind Caddy. The recorded load tests were not run again after this change.
+
 <a name="principles"></a>
 
 Engineering Principles Applied Throughout

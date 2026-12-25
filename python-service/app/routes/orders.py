@@ -1,9 +1,10 @@
 """Order confirmation: the stand-in for 'payment succeeded'."""
 
+import secrets
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,13 +17,18 @@ router = APIRouter(prefix="/orders", tags=["orders"])
 
 @router.post("/{order_id}/confirm", response_model=OrderOut)
 async def confirm_order(
-    order_id: uuid.UUID, db: AsyncSession = Depends(get_db)
+    order_id: uuid.UUID,
+    x_order_token: str = Header(default=""),
+    db: AsyncSession = Depends(get_db),
 ) -> Order:
     """Move `reserved` → `confirmed` without touching stock.
 
     Stock already left the shelf at checkout. Confirming only means the hold
     should no longer expire. We lock the order row so a sweeper cannot expire
     the same reservation in the same instant we confirm it.
+
+    The caller must send the confirmation_token from the checkout response as
+    X-Order-Token. Until 2026-12-25 anyone who knew the order id could confirm.
 
     Phase 6: this is also the one and only place an `order.confirmed`
     outbox row is written, in the *same* transaction as the status flip.
@@ -41,6 +47,14 @@ async def confirm_order(
     order = result.scalar_one_or_none()
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order not found")
+
+    if not order.confirmation_token or not secrets.compare_digest(
+        order.confirmation_token.encode(), x_order_token.encode()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="missing or wrong X-Order-Token",
+        )
 
     if order.status == "confirmed":
         return order

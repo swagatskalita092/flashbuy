@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import os
+import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
@@ -19,7 +20,7 @@ from app.metrics import (
 )
 from app.models import Order, Product
 from app.redis_client import get_redis
-from app.schemas import CheckoutRequest, OrderOut
+from app.schemas import CheckoutRequest, ReservationOut
 from app.waiting_room import consume_admission_token, peek_admission_token
 
 router = APIRouter(tags=["checkout"])
@@ -36,11 +37,15 @@ def _allows_test_bypass(request: Request) -> bool:
     """Internal-only shortcut around the waiting room.
 
     Used by pytest and scripts/prove_race_condition.py so correctness tests
-    can hit checkout without standing in line. This is NOT a public API:
-    a missing token from a real buyer must 403. Enabled only when the
-    documented bypass header is present.
+    can hit checkout without standing in line. The header alone does nothing:
+    the server must also be started with FLASHBUY_ALLOW_TEST_BYPASS=1, which is
+    off by default. Until 2026-12-25 the header was enough, so anyone could
+    skip the queue.
     """
-    return request.headers.get(TEST_BYPASS_HEADER) == "1"
+    return (
+        os.getenv("FLASHBUY_ALLOW_TEST_BYPASS") == "1"
+        and request.headers.get(TEST_BYPASS_HEADER) == "1"
+    )
 
 
 async def _get_order_by_idempotency_key(
@@ -51,6 +56,28 @@ async def _get_order_by_idempotency_key(
         select(Order).where(Order.idempotency_key == idempotency_key)
     )
     return result.scalar_one_or_none()
+
+
+def _replay(order: Order, payload: CheckoutRequest) -> Order:
+    """Return an earlier attempt, but only to the buyer who made it."""
+    if order.buyer_id != payload.buyer_id or order.product_id != payload.product_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="idempotency key was already used for a different checkout",
+        )
+    return order
+
+
+async def _admission_token_used(db: AsyncSession, token: str) -> bool:
+    result = await db.execute(select(Order.id).where(Order.admission_token == token))
+    return result.scalar_one_or_none() is not None
+
+
+def _token_already_used() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="admission token was already used",
+    )
 
 
 async def _require_admission(payload: CheckoutRequest, request: Request) -> None:
@@ -81,7 +108,7 @@ async def _require_admission(payload: CheckoutRequest, request: Request) -> None
         )
 
 
-@router.post("/checkout", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
+@router.post("/checkout", response_model=ReservationOut, status_code=status.HTTP_201_CREATED)
 async def checkout(
     payload: CheckoutRequest,
     request: Request,
@@ -131,7 +158,7 @@ async def _checkout_body(
     """Inner checkout: 201 only after COMMIT and a second connection sees the order row."""
     existing = await _get_order_by_idempotency_key(db, payload.idempotency_key)
     if existing is not None:
-        return existing
+        return _replay(existing, payload)
 
     await _require_admission(payload, request)
 
@@ -145,7 +172,13 @@ async def _checkout_body(
     # Re-check after the lock: a twin retry may have committed while we waited.
     existing = await _get_order_by_idempotency_key(db, payload.idempotency_key)
     if existing is not None:
-        return existing
+        return _replay(existing, payload)
+
+    # The Redis check above can pass for many parallel requests with one token.
+    # Under the row lock only the first of them finds the token unused.
+    admission_token = None if _allows_test_bypass(request) else payload.admission_token
+    if admission_token and await _admission_token_used(db, admission_token):
+        raise _token_already_used()
 
     if product.stock <= 0:
         set_stock(str(product.id), 0)
@@ -157,6 +190,8 @@ async def _checkout_body(
         buyer_id=payload.buyer_id,
         status="reserved",
         idempotency_key=payload.idempotency_key,
+        admission_token=admission_token,
+        confirmation_token=secrets.token_urlsafe(32),
         expires_at=now + timedelta(seconds=RESERVATION_TTL_SECONDS),
     )
     db.add(order)
@@ -164,16 +199,18 @@ async def _checkout_body(
     try:
         await db.commit()
     except IntegrityError:
-        # Unique constraint lost a race on the same key. Roll back the extra
-        # decrement (it never committed) and return the winner's order.
+        # Lost a race on a unique constraint. Roll back the extra decrement (it
+        # never committed). Same key: return the winner's order.
         await db.rollback()
         replay = await _get_order_by_idempotency_key(db, payload.idempotency_key)
         if replay is None:
+            if admission_token and await _admission_token_used(db, admission_token):
+                raise _token_already_used()
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="checkout conflict",
             )
-        return replay
+        return _replay(replay, payload)
     except Exception:
         # Any other commit failure (pool, disconnect) must not become 201.
         await db.rollback()
@@ -192,10 +229,11 @@ async def _checkout_body(
     await db.refresh(order)
     set_stock(str(product.id), product.stock)
     record_success()
-    if payload.admission_token and not _allows_test_bypass(request):
+    if admission_token:
+        # Tidying up only. The unique column is what makes the token single-use.
         try:
             redis = await get_redis()
-            await consume_admission_token(redis, payload.admission_token)
+            await consume_admission_token(redis, admission_token)
         except Exception:
             pass
     return order

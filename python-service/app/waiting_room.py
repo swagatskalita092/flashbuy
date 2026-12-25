@@ -279,7 +279,12 @@ async def peek_admission_token(redis: Redis, token: str) -> dict | None:
 
 
 async def consume_admission_token(redis: Redis, token: str) -> None:
-    """Burn the token after a successful reserve so one admission cannot buy twice."""
+    """Remove a used token from Redis.
+
+    This alone does not stop one admission from buying twice, because parallel
+    requests can read the token before it is deleted. orders.admission_token,
+    which is unique, does.
+    """
     await redis.delete(_token_key(token))
 
 

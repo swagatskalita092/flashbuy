@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import OutboxEvent, Order
-from tests.conftest import unique_key
+from tests.conftest import order_token, unique_key
 
 pytestmark = pytest.mark.asyncio
 
@@ -36,7 +36,7 @@ async def test_confirm_writes_an_outbox_row_in_the_same_transaction(client, sess
     )
     order_id = checkout.json()["id"]
 
-    confirm = await client.post(f"/orders/{order_id}/confirm")
+    confirm = await client.post(f"/orders/{order_id}/confirm", headers=order_token(checkout))
     assert confirm.status_code == 200
 
     async with session_factory() as session:
@@ -81,8 +81,8 @@ async def test_confirming_twice_does_not_duplicate_the_outbox_row(client, sessio
     )
     order_id = checkout.json()["id"]
 
-    first = await client.post(f"/orders/{order_id}/confirm")
-    second = await client.post(f"/orders/{order_id}/confirm")
+    first = await client.post(f"/orders/{order_id}/confirm", headers=order_token(checkout))
+    second = await client.post(f"/orders/{order_id}/confirm", headers=order_token(checkout))
     assert first.status_code == 200
     assert second.status_code == 200
 

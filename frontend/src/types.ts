@@ -37,6 +37,8 @@ export interface OrderOut {
   idempotency_key: string;
   expires_at: string;
   created_at: string;
+  // Only in the checkout response. POST /orders/{id}/confirm needs it.
+  confirmation_token: string;
 }
 
 // The three real outcomes checkout() can produce, per python-service/README.md:

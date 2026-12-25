@@ -371,7 +371,7 @@ flowchart TB
     <h2>What's still missing, on purpose stated plainly</h2>
     <p class="muted">A portfolio project is more convincing with a known-gaps list than without one. Nothing below is hidden in the code; all of it is already in the repo's own docs.</p>
     <ul class="gaps">
-      <li><strong>No auth on any endpoint.</strong> Every route is open. Fine for a load-testing demo, not fine for anything real.</li>
+      <li><strong>No user accounts.</strong> A buyer is whatever name the client sends, and creating products is open. Fine for a load-testing demo, not fine for anything real.</li>
       <li><strong>Caddy has no upstream timeout.</strong> During the Oct 4 freeze/resume drill it kept routing to a frozen replica for about a minute before giving up. The fencing fix made that window safe, not short.</li>
       <li><strong>Single Postgres instance.</strong> No replica, no failover story for the database itself, only for the app layer.</li>
       <li><strong>Confirm is not a real payment.</strong> The checkout flow proves reservation correctness under load, not a payment integration.</li>

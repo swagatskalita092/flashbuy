@@ -83,6 +83,18 @@ async def apply_schema(engine_to_use: AsyncEngine) -> None:
             text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ")
         )
         await conn.execute(
+            text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS admission_token VARCHAR(255)")
+        )
+        await conn.execute(
+            text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS confirmation_token VARCHAR(255)")
+        )
+        await conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_admission_token "
+                "ON orders (admission_token)"
+            )
+        )
+        await conn.execute(
             text(
                 """
                 CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_idempotency_key

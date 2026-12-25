@@ -1,5 +1,7 @@
 # Reproducing FlashBuy measurements
 
+> Since 25 December 2026 load tests need `LOADTEST_TRUSTED_PROXIES=private_ranges docker compose up -d`. Without it all simulated buyers count as one address and get HTTP 429. The runs below were made before that change.
+
 This file is the shortest path from a checkout of this repo to the
 headline load-test commands, plus the machine those numbers were taken
 on. It does not replace [load_test_results.md](load_test_results.md) or

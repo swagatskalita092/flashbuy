@@ -34,7 +34,8 @@ class CheckoutRequest(BaseModel):
 
     `admission_token` is issued by the waiting room after drip-feed admission.
     Production traffic must present a live token so checkout volume stays
-    bounded. Tests/scripts may omit it only with the internal bypass header.
+    bounded. Tests/scripts may omit it only when the server runs with
+    FLASHBUY_ALLOW_TEST_BYPASS=1 and they send the internal bypass header.
     """
 
     product_id: uuid.UUID
@@ -63,7 +64,7 @@ class WaitingRoomStatusOut(BaseModel):
 
 
 class OrderOut(BaseModel):
-    """What the client needs to confirm payment or show reservation state."""
+    """Reservation state."""
 
     id: uuid.UUID
     product_id: uuid.UUID
@@ -74,3 +75,10 @@ class OrderOut(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class ReservationOut(OrderOut):
+    """The checkout response. Only the buyer who reserved gets the token that
+    POST /orders/{id}/confirm asks for."""
+
+    confirmation_token: str | None

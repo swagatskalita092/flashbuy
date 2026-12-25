@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.models import OutboxEvent
 from app.outbox_retention import delete_published_outbox_events
-from tests.conftest import unique_key
+from tests.conftest import order_token, unique_key
 
 pytestmark = pytest.mark.asyncio
 
@@ -33,7 +33,7 @@ async def _create_confirmed_order_with_outbox_row(client) -> str:
     assert checkout.status_code == 201
     order_id = checkout.json()["id"]
 
-    confirm = await client.post(f"/orders/{order_id}/confirm")
+    confirm = await client.post(f"/orders/{order_id}/confirm", headers=order_token(checkout))
     assert confirm.status_code == 200
     return order_id
 

@@ -12,6 +12,8 @@ os.environ.setdefault(
     "DATABASE_URL",
     "postgresql+asyncpg://flashbuy:flashbuy@localhost:5432/flashbuy",
 )
+os.environ["FLASHBUY_ALLOW_TEST_BYPASS"] = "1"  # tests that need it off unset it
+os.environ["TRUST_PROXY_HEADERS"] = "1"  # as in compose, behind Caddy
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
 
 from app.db import Base, apply_schema, get_db  # noqa: E402
@@ -97,3 +99,8 @@ async def public_client(db_engine, session_factory, redis_db):
 def unique_key() -> str:
     """New idempotency key per request unless a test is proving replay."""
     return str(uuid.uuid4())
+
+
+def order_token(checkout_response) -> dict:
+    """The header that proves this caller made the reservation."""
+    return {"X-Order-Token": checkout_response.json()["confirmation_token"]}

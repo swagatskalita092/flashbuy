@@ -9,6 +9,7 @@ COPY app ./app
 COPY locustfile.py ./locustfile.py
 COPY tests ./tests
 COPY pytest.ini ./pytest.ini
+COPY Caddyfile ./Caddyfile
 
 ENV PYTHONUNBUFFERED=1
 

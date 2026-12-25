@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import time
 import uuid
 
@@ -46,9 +47,14 @@ async def _bot_threshold() -> float:
 
 
 def client_ip(request: Request) -> str:
-    """Prefer X-Forwarded-For so rate limits still work behind Docker/nginx."""
+    """The address the join limit counts.
+
+    X-Forwarded-For is only a claim by the sender, so it is ignored unless
+    TRUST_PROXY_HEADERS=1. Compose sets that because the replicas have no public
+    port and Caddy replaces the header with the real peer address.
+    """
     forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
+    if forwarded and os.getenv("TRUST_PROXY_HEADERS") == "1":
         return forwarded.split(",")[0].strip()
     if request.client is not None:
         return request.client.host

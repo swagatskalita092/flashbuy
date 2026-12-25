@@ -16,7 +16,10 @@ Each request uses its own idempotency_key so a later, safe checkout still
 treats these as 50 distinct purchase attempts (retries are a separate test).
 
 This script sends X-FlashBuy-Test-Bypass so it measures inventory locking,
-not waiting-room drip-feed. That header is internal-only.
+not waiting-room drip-feed. The server ignores the header unless it was started
+with FLASHBUY_ALLOW_TEST_BYPASS=1:
+
+    FLASHBUY_ALLOW_TEST_BYPASS=1 docker compose up -d --build
 """
 
 from __future__ import annotations

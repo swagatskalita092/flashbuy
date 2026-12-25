@@ -1,4 +1,4 @@
-# Failure modes (verified, and two found but not yet fixed)
+# Failure modes
 
 Dated **2026-09-05**, extended **2026-11-26**. Cases 1 through 4 are the
 three cases Phase 5C asked for plus the frozen-leader case outside feedback
@@ -86,3 +86,25 @@ shape, separate work.
 If that service were ever scaled to two or more replicas for throughput, both would poll the same unclaimed rows and both would attempt to publish them - a real double-publish, not the single-publisher crash-and-retry duplicate the consumer's idempotent inbox is already built to tolerate. The inbox would still stop a duplicate *fulfillment job* from being created, so this would not corrupt data, but it would waste broker messages and complicate monitoring.
 
 **Not fixed here.** This is a scaling ceiling in the current design, not a bug in the system as it runs today. Documenting it is the point: a future change to run more than one publisher replica should not ship without the claiming logic it would then need.
+
+## 7. One admission token could buy the whole stock (fixed)
+
+Found on **2026-12-25** by sending requests to the running API instead of reading the tests.
+
+**What was wrong:** checkout read the token from Redis, bought the unit, and deleted the token at the end. Ten parallel checkouts with one token and ten different idempotency keys all read it before the first one deleted it. All ten returned 201 and stock went from 10 to 0. Stock was never oversold, but one buyer could take all of it, which is what the waiting room is there to prevent. One after another, only the first worked, so the tests looked fine.
+
+**Fix:** the order row stores the token in a unique column. The check runs under the product row lock, in the same transaction as the stock change, and the unique column holds even if that check is removed.
+
+Verified in `tests/test_queue_fairness.py`, and against three replicas behind Caddy: 30 parallel checkouts with one token gave one 201 and 29 403s.
+
+## 8. Three ways around the rules (fixed)
+
+Found in the same review.
+
+| Hole | Fix |
+| --- | --- |
+| The header `X-FlashBuy-Test-Bypass: 1` skipped the queue for anyone | It is ignored unless the server runs with `FLASHBUY_ALLOW_TEST_BYPASS=1` |
+| Caddy passed on any `X-Forwarded-For`, so a made-up address per request dodged the join limit per IP | Caddy replaces the header with the real address. Load tests can switch this on for their own network |
+| Anyone who knew an order id could confirm it | Confirm needs a token that only the checkout response contains |
+
+**Still open:** there are no user accounts. `buyer_id` is whatever the client sends, so one person can queue under several names, limited only by the join limit per IP. `POST /products` and `/ops` have no login either.

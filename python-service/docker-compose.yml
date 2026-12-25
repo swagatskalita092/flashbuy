@@ -73,6 +73,10 @@ services:
       DB_POOL_SIZE: "15"
       DB_MAX_OVERFLOW: "20"
       INSTANCE_ID: app1
+      # Safe only because app1-3 publish no port and Caddy sets the header.
+      TRUST_PROXY_HEADERS: "1"
+      # Off. Set to 1 only for scripts/prove_race_condition.py.
+      FLASHBUY_ALLOW_TEST_BYPASS: ${FLASHBUY_ALLOW_TEST_BYPASS:-0}
     depends_on:
       postgres:
         condition: service_healthy
@@ -97,6 +101,9 @@ services:
     image: caddy:2-alpine
     ports:
       - "8000:80"
+    environment:
+      # Load tests only: `private_ranges` lets Locust claim one address per buyer.
+      LOADTEST_TRUSTED_PROXIES: ${LOADTEST_TRUSTED_PROXIES:-127.0.0.1/32}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     depends_on:

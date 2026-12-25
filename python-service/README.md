@@ -145,15 +145,15 @@ What that maps to in the code:
 - Leader election lives in `app/admission_leader.py`. Acquire/renew is one Lua script (`GET`, then `SET ... EX` or `EXPIRE`, default TTL 5s) plus an epoch `INCR` on a fresh acquire. `admit_waiting_buyers` re-checks that epoch in the same Lua as the sorted-set pop. `test_admission_leader.py` verifies both that three concurrent loops only ever admit at one replica's rate, and that a new leader takes over after the old one stops renewing.
 - `GET /waiting-room/stream/{ticket_id}` is the primary wait path: SSE. It reads current status first (so a ticket already admitted is not missed), then subscribes to that ticket's channel. Heartbeats keep proxies from dropping an idle wait.
 - `GET /waiting-room/status/{ticket_id}` is the documented **fallback** for clients or networks that cannot use SSE. It still returns live queue position, or the token once admitted. It is not removed.
-- `POST /checkout` requires that token unless the internal header `X-FlashBuy-Test-Bypass: 1` is set (used by pytest and `scripts/prove_race_condition.py` only). It then `SELECT ... FOR UPDATE` on the product row, rejects with 409 if stock is 0, otherwise inserts a `reserved` order with a unique `idempotency_key` and decrements stock. A replay of the same key returns the original order and does not take another unit.
-- `POST /orders/{order_id}/confirm` moves `reserved` to `confirmed`. A sweeper expires holds past `expires_at` (default 5 minutes from checkout) and returns the unit to stock.
+- `POST /checkout` requires that token (the only exception is a test shortcut that is off unless the server runs with `FLASHBUY_ALLOW_TEST_BYPASS=1`). One token buys one unit, also under parallel requests: `orders.admission_token` is unique in PostgreSQL. It then `SELECT ... FOR UPDATE` on the product row, rejects with 409 if stock is 0, otherwise inserts a `reserved` order with a unique `idempotency_key` and decrements stock. A replay of the same key returns the original order and does not take another unit.
+- `POST /orders/{order_id}/confirm` moves `reserved` to `confirmed`. It needs the `confirmation_token` that only the buyer got from checkout. A sweeper expires holds past `expires_at` (default 5 minutes from checkout) and returns the unit to stock.
 - `GET /metrics` is scraped by Prometheus. Grafana is provisioned to use that Prometheus datasource and load the FlashBuy flash sale dashboard.
 
 ## <img src="../assets/icons/terminal.svg" width="24" height="24" align="middle">&nbsp; How it was built
 
 Phase 1 shipped a working but unsafe checkout: read stock, insert an order, decrement, with no lock. The point was a real oversell bug, not a stub.
 
-Phase 2 added `scripts/prove_race_condition.py` (50 concurrent checkouts against stock 10). Against Phase 1 that run produced 50 successes and a remaining stock of 6, which is overselling. Checkout was then changed to `SELECT FOR UPDATE`, unique idempotency keys, `reserved` orders with `expires_at`, and a confirm plus expiry path. The same script then reported 10 successes and stock 0. Numbers are in `docs/race-condition-proof.md`.
+Phase 2 added `scripts/prove_race_condition.py` (50 concurrent checkouts against stock 10). Against Phase 1 that run produced 50 successes and a remaining stock of 6, which is overselling. Checkout was then changed to `SELECT FOR UPDATE`, unique idempotency keys, `reserved` orders with `expires_at`, and a confirm plus expiry path. The same script then reported 10 successes and stock 0. To run it, start the stack with `FLASHBUY_ALLOW_TEST_BYPASS=1`. Numbers are in `docs/race-condition-proof.md`.
 
 Phase 3 put Redis in front of checkout. The waiting room is a sorted set plus a drip-feed admission loop. Join is rate-limited with an atomic Lua token bucket so one `buyer_id` or IP cannot occupy the whole line.
 
@@ -272,14 +272,21 @@ curl -X POST http://localhost:8000/checkout \
 A successful checkout returns status `reserved`. Optional payment stand-in:
 
 ```bash
-curl -X POST http://localhost:8000/orders/ORDER_ID/confirm
+# ORDER_TOKEN is confirmation_token from the checkout response
+curl -X POST http://localhost:8000/orders/ORDER_ID/confirm -H "X-Order-Token: ORDER_TOKEN"
 ```
 
 ### Load test
 
 `locustfile.py` creates a new product with stock 500 at the start of each run, then each simulated user joins, polls status about once per second until admitted or 3 minutes elapse, then calls checkout with the token.
 
-Web UI: http://localhost:8089 after `docker-compose up`.
+All simulated buyers share one address, so the load balancer has to accept the address each one claims. Start the stack for load tests like this, and never expose it like this:
+
+```bash
+LOADTEST_TRUSTED_PROXIES=private_ranges docker compose up -d
+```
+
+Web UI: http://localhost:8089.
 
 Headless command used for the recorded 500-user results:
 
@@ -291,7 +298,7 @@ docker compose run --rm locust locust -f locustfile.py --host http://lb:80 \
 Admission-rate times TTL stress (stock 50, delayed checkout so live tokens can pile toward 20/s × 120s = 2400). Stack must already be up; `compose run` without attaching to `python-service_default` cannot resolve host `app`:
 
 ```bash
-docker compose up -d
+LOADTEST_TRUSTED_PROXIES=private_ranges docker compose up -d
 docker run --rm -e LOADTEST_MODE=token_stress -e PYTHONUNBUFFERED=1 \
   --network python-service_default python-service-locust \
   locust -f locustfile.py --host http://lb:80 \

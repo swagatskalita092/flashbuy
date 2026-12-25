@@ -8,7 +8,7 @@ from sqlalchemy import select, text
 
 from app.models import Order
 from app.reservations import expire_reservations
-from tests.conftest import unique_key
+from tests.conftest import order_token, unique_key
 
 pytestmark = pytest.mark.asyncio
 
@@ -181,7 +181,7 @@ async def test_expired_reservation_releases_stock(client, session_factory):
     fetched = await client.get(f"/products/{product['id']}")
     assert fetched.json()["stock"] == 1
 
-    confirm = await client.post(f"/orders/{order_id}/confirm")
+    confirm = await client.post(f"/orders/{order_id}/confirm", headers=order_token(checkout))
     assert confirm.status_code == 409
 
 
@@ -230,7 +230,7 @@ async def test_confirm_reserved_order(client):
         },
     )
     order_id = checkout.json()["id"]
-    confirm = await client.post(f"/orders/{order_id}/confirm")
+    confirm = await client.post(f"/orders/{order_id}/confirm", headers=order_token(checkout))
     assert confirm.status_code == 200
     assert confirm.json()["status"] == "confirmed"
     fetched = await client.get(f"/products/{product['id']}")

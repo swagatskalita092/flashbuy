@@ -41,11 +41,19 @@ class Order(Base):
     `idempotency_key` is unique so a client timeout + retry cannot buy twice.
     The database unique constraint is the last line of defense when two retries
     race past the application-level lookup.
+
+    `admission_token` is unique for the same reason: one place in the queue buys
+    one unit, also when many requests use the token at the same moment. It is
+    empty for test checkouts that skip the waiting room.
+
+    `confirmation_token` is given only to the buyer who made the reservation.
+    Knowing an order id is not enough to confirm it.
     """
 
     __tablename__ = "orders"
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_orders_idempotency_key"),
+        UniqueConstraint("admission_token", name="uq_orders_admission_token"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -57,6 +65,8 @@ class Order(Base):
     buyer_id: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(50), nullable=False, default="reserved")
     idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    admission_token: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    confirmation_token: Mapped[str | None] = mapped_column(String(255), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
