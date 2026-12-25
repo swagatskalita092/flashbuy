@@ -108,3 +108,11 @@ Found in the same review.
 | Anyone who knew an order id could confirm it | Confirm needs a token that only the checkout response contains |
 
 **Still open:** there are no user accounts. `buyer_id` is whatever the client sends, so one person can queue under several names, limited only by the join limit per IP. `POST /products` and `/ops` have no login either.
+
+## 9. An overdue reservation could still be confirmed (fixed)
+
+**What was wrong:** a reservation is valid for five minutes, but only the sweeper checked the time, and it runs every ten seconds. In that gap, or for longer if no sweeper was running (case 1), confirm accepted a reservation that had already run out.
+
+**Fix:** confirm compares the time itself and returns 409. It reads the clock after it has the row lock, so time spent waiting for the lock counts. The sweeper still returns the unit to stock.
+
+Verified in `tests/test_queue_fairness.py`: an overdue reservation, a confirmed order that must stay confirmed, and a request that has to wait for the lock past the deadline.

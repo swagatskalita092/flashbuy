@@ -36,7 +36,7 @@ outbox instead of a shared database.
 
 | Directory | Stack | Status |
 | --- | --- | --- |
-| [python-service/](python-service/) | FastAPI, PostgreSQL, Redis, RabbitMQ | Working implementation: tests, Docker Compose, Locust load tests, chaos-tested outbox, bot detection, number-checked AI explanations, and a full write-up |
+| [python-service/](python-service/) | FastAPI, PostgreSQL, Redis, RabbitMQ | Working implementation: tests, Docker Compose, Locust load tests, chaos-tested outbox, bot detection, an on-call briefing in which AI only chooses among true sentences, and a full write-up |
 | [fulfillment-service/](fulfillment-service/) | Python, PostgreSQL, RabbitMQ | Separate service with its own database that receives confirmed orders and ignores duplicates |
 | [frontend/](frontend/) | React, TypeScript, Vite | Small demo page for the buyer flow, connected to the local backend |
 | [java-service/](java-service/) | None | Empty. A Java version was once planned and then dropped; only this README note is kept |

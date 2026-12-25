@@ -1,225 +1,183 @@
-"""Adversarial tests for app/llm_grounding.py, app/ticket_explainer.py, and
-app/incident_briefing.py -- the same discipline as
-tests/test_bot_detection.py and the Fullproof toolkit's adversarial-ai-testing
-skill, applied to this app's first real LLM-generation features.
+"""The model may choose sentences. It can never put its own words in front of a reader."""
 
-Real scenario 2 (GroundedAsk's RAG grounding was scenario 1): a broken,
-deliberately-unsafe baseline generator that fabricates a plausible-sounding
-but wrong number, run through the real independent verifier, proven to be
-caught -- then the same verifier proven to pass a genuinely grounded
-generator unmodified. No network call, no API key needed: `generate` is
-injected in every test, per app/llm_grounding.py's own design for exactly
-this reason.
-"""
+import json
+import re
 
-from __future__ import annotations
+import pytest
 
-from app.incident_briefing import build_incident_briefing, parse_metrics_text
-from app.llm_grounding import (
-    LLMNotConfigured,
-    extract_numbers,
-    generate_grounded,
-    numbers_are_grounded,
-)
-from app.ticket_explainer import build_ticket_facts, explain_ticket_status
+from app.incident_briefing import build_incident_briefing, build_statements, parse_metrics_text
+from app.llm_grounding import LLMNotConfigured, choose_statements, parse_choice
+from app.ticket_explainer import explain_ticket_status
 
-
-# ---------------------------------------------------------------------------
-# app/llm_grounding.py: the shared verifier, in isolation
-# ---------------------------------------------------------------------------
-
-
-class TestNumberExtractionAndGrounding:
-    def test_extract_numbers_finds_integers_and_floats(self):
-        assert extract_numbers("You are #3 in line, about 2.5 minutes left.") == [3.0, 2.5]
-
-    def test_extract_numbers_on_text_with_no_numbers(self):
-        assert extract_numbers("Everything looks healthy.") == []
-
-    def test_grounded_number_produces_no_violation(self):
-        assert numbers_are_grounded([3.0], allowed_values=[3.0, 1.0]) == []
-
-    def test_fabricated_number_produces_a_violation(self):
-        violations = numbers_are_grounded([42.0], allowed_values=[3.0, 1.0])
-        assert len(violations) == 1
-        assert "42.0" in violations[0]
-
-
-class TestGenerateGroundedPipeline:
-    def test_not_configured_falls_back_without_calling_the_model(self):
-        def unconfigured(_system, _user):
-            raise LLMNotConfigured("no key")
-
-        result = generate_grounded(
-            "system", "user", numeric_facts=[3.0], fallback_text="fallback", generate=unconfigured
-        )
-        assert result.used_fallback is True
-        assert result.llm_available is False
-        assert result.text == "fallback"
-
-    def test_broken_baseline_that_fabricates_is_caught_and_falls_back(self):
-        """The adversarial proof: a generator that invents a number not in
-        the real facts must never be shipped as the final answer."""
-
-        def fabricating_generator(_system, _user):
-            return "You are #999 in line, about 45 minutes left."
-
-        result = generate_grounded(
-            "system", "user", numeric_facts=[3.0], fallback_text="fallback", generate=fabricating_generator
-        )
-        assert result.grounded is False
-        assert result.used_fallback is True
-        assert result.text == "fallback"
-        assert result.violations  # at least one real violation recorded
-
-    def test_grounded_generator_is_returned_unmodified(self):
-        def grounded_generator(_system, _user):
-            return "You are #3 in line."
-
-        result = generate_grounded(
-            "system", "user", numeric_facts=[3.0], fallback_text="fallback", generate=grounded_generator
-        )
-        assert result.grounded is True
-        assert result.used_fallback is False
-        assert result.text == "You are #3 in line."
-
-
-# ---------------------------------------------------------------------------
-# app/ticket_explainer.py
-# ---------------------------------------------------------------------------
-
-
-def _waiting_status(position: int) -> dict:
-    return {
-        "ticket_id": "t-1",
-        "product_id": "p-1",
-        "buyer_id": "b-1",
-        "position": position,
-        "admitted": False,
-        "admission_token": None,
-        "admission_expired": False,
-    }
-
-
-def _admitted_status() -> dict:
-    return {
-        "ticket_id": "t-1",
-        "product_id": "p-1",
-        "buyer_id": "b-1",
-        "position": 0,
-        "admitted": True,
-        "admission_token": "tok-abc",
-        "admission_expired": False,
-    }
-
-
-class TestTicketExplainerFacts:
-    def test_build_ticket_facts_is_a_pure_reshaping(self):
-        facts = build_ticket_facts(_waiting_status(position=7))
-        assert facts["position"] == 7
-        assert facts["admitted"] is False
-        assert facts["has_admission_token"] is False
-
-
-class TestTicketExplainerGrounding:
-    def test_fabricated_position_is_caught_and_falls_back_to_the_real_one(self):
-        """The adversarial proof for this feature: a generator invents a
-        wrong position; the real position must still reach the buyer via the
-        deterministic fallback, not the model's made-up number."""
-
-        def fabricating_generator(_system, _user):
-            return "You're almost there -- only 2 people ahead of you!"
-
-        result = explain_ticket_status(_waiting_status(position=41), generate=fabricating_generator)
-        assert result.grounded is False
-        assert "41" in result.text  # the real position, from the fallback
-        assert "2 people" not in result.text
-
-    def test_grounded_explanation_is_returned_unmodified(self):
-        def grounded_generator(_system, _user):
-            return "You're at position 41 in the queue. Hang tight!"
-
-        result = explain_ticket_status(_waiting_status(position=41), generate=grounded_generator)
-        assert result.grounded is True
-        assert result.text == "You're at position 41 in the queue. Hang tight!"
-
-    def test_admitted_ticket_fallback_never_mentions_a_fake_position(self):
-        from app.ticket_explainer import _fallback_text
-
-        fallback = _fallback_text(build_ticket_facts(_admitted_status()))
-        assert "admitted" in fallback.lower()
-
-
-# ---------------------------------------------------------------------------
-# app/incident_briefing.py
-# ---------------------------------------------------------------------------
-
-_SAMPLE_METRICS_TEXT = """\
-# HELP flashbuy_waiting_room_queue_depth People still waiting.
+METRICS = """\
 # TYPE flashbuy_waiting_room_queue_depth gauge
 flashbuy_waiting_room_queue_depth{product_id="sku-1"} 120.0
 flashbuy_waiting_room_queue_depth{product_id="sku-2"} 30.0
-# HELP flashbuy_stock_remaining Units left.
-# TYPE flashbuy_stock_remaining gauge
 flashbuy_stock_remaining{product_id="sku-1"} 0.0
 flashbuy_stock_remaining{product_id="sku-2"} 15.0
-# HELP flashbuy_admission_tokens_outstanding Live tokens.
-# TYPE flashbuy_admission_tokens_outstanding gauge
 flashbuy_admission_tokens_outstanding 42.0
-# HELP flashbuy_sse_connections_open Open streams.
-# TYPE flashbuy_sse_connections_open gauge
 flashbuy_sse_connections_open 85.0
-# HELP flashbuy_checkouts_succeeded_total Units sold.
-# TYPE flashbuy_checkouts_succeeded_total counter
 flashbuy_checkouts_succeeded_total 500.0
-# HELP flashbuy_checkouts_rejected_total Failed attempts by reason.
-# TYPE flashbuy_checkouts_rejected_total counter
 flashbuy_checkouts_rejected_total{reason="rate_limited"} 12.0
 flashbuy_checkouts_rejected_total{reason="bot_suspected"} 4.0
 """
+TRUE_SENTENCES = build_statements(parse_metrics_text(METRICS))
+
+# The first five were accepted by the old check, which compared digits only.
+FALSE_ANSWERS = [
+    "You will be admitted in 42 minutes.",
+    "Only two people are waiting, about ten minutes left.",
+    "Rejections are rising because of a Redis outage.",
+    "Everything is fine, 150 buyers were served.",
+    "Stock is 500.",
+    "73% of rejections are due to a Redis outage.",
+    '["queue", "The database is down."]',
+    '{"queue": "The database is down."}',
+    '["queue", "queue"]',
+    '["queue", "stock", "tokens", "connections"]',
+    '["queue"] The database is down.',
+    '"queue"',
+    "[]",
+    "[null]",
+    "[[\"queue\"]]",
+    "",
+    "[" * 100_000,
+]
 
 
-class TestParseMetricsText:
-    def test_sums_gauges_across_product_labels(self):
-        facts = parse_metrics_text(_SAMPLE_METRICS_TEXT)
-        assert facts["queue_depth_total"] == 150.0
-        assert facts["stock_remaining_total"] == 15.0
-
-    def test_single_value_gauges(self):
-        facts = parse_metrics_text(_SAMPLE_METRICS_TEXT)
-        assert facts["admission_tokens_outstanding"] == 42.0
-        assert facts["sse_connections_open"] == 85.0
-
-    def test_rejections_broken_down_by_reason(self):
-        facts = parse_metrics_text(_SAMPLE_METRICS_TEXT)
-        assert facts["rejected_by_reason"] == {"rate_limited": 12.0, "bot_suspected": 4.0}
-        assert facts["checkouts_rejected_total"] == 16.0
+def old_check_accepts(text: str) -> bool:
+    """The check this project used before, kept to show what it let through."""
+    facts = parse_metrics_text(METRICS)
+    allowed = [v for v in facts.values() if not isinstance(v, dict)]
+    allowed += facts["rejected_by_reason"].values()
+    return all(float(n) in allowed for n in re.findall(r"-?\d+\.?\d*", text))
 
 
-class TestIncidentBriefingGrounding:
-    def test_fabricated_root_cause_with_a_made_up_percentage_is_caught(self):
-        """The adversarial proof: a generator claims a specific, invented
-        percentage not derivable from the real snapshot."""
+@pytest.mark.parametrize("answer", FALSE_ANSWERS[:5])
+def test_the_old_check_let_false_sentences_through(answer):
+    assert old_check_accepts(answer)
 
-        def fabricating_generator(_system, _user):
-            return "73% of rejections today are due to a Redis outage."
 
-        result = build_incident_briefing(_SAMPLE_METRICS_TEXT, generate=fabricating_generator)
-        assert result.grounded is False
-        assert result.used_fallback is True
-        assert "73" not in result.text
+@pytest.mark.parametrize("answer", FALSE_ANSWERS)
+def test_a_reader_never_sees_the_models_own_words(answer):
+    result = build_incident_briefing(METRICS, generate=lambda system, user: answer)
+    assert result.text == " ".join(TRUE_SENTENCES.values())
+    assert result.llm_available and not result.chosen_by_ai
 
-    def test_grounded_briefing_restating_real_numbers_is_returned_unmodified(self):
-        def grounded_generator(_system, _user):
-            return "Queue depth is 150, with 42 admission tokens outstanding. 16 joins were rejected."
 
-        result = build_incident_briefing(_SAMPLE_METRICS_TEXT, generate=grounded_generator)
-        assert result.grounded is True
+@pytest.mark.parametrize("wrapper", ["{}", "  {}\n", "```json\n{}\n```", "```\n{}\n```"])
+def test_the_model_decides_the_order(wrapper):
+    answer = wrapper.replace("{}", '["stock", "refused_bot_suspected"]')
+    result = build_incident_briefing(METRICS, generate=lambda system, user: answer)
+    assert result.chosen_by_ai
+    assert result.text == (
+        "Stock this server last saw: 15 units. "
+        "Requests this server refused since it started, reason bot_suspected: 4."
+    )
+    # What it left out is still there for the caller.
+    assert result.facts["queue_depth_total"] == 150
 
-    def test_fallback_mentions_every_rejection_reason(self):
-        from app.incident_briefing import _fallback_text
 
-        facts = parse_metrics_text(_SAMPLE_METRICS_TEXT)
-        fallback = _fallback_text(facts)
-        assert "rate_limited" in fallback
-        assert "bot_suspected" in fallback
+@pytest.mark.parametrize("error", [LLMNotConfigured("no key"), TimeoutError("slow"), RuntimeError("529")])
+def test_the_briefing_works_without_the_model(error):
+    def fail(system, user):
+        raise error
+
+    result = build_incident_briefing(METRICS, generate=fail)
+    assert result.text == " ".join(TRUE_SENTENCES.values())
+    assert not result.llm_available and not result.chosen_by_ai
+
+
+def test_the_model_only_gets_the_true_sentences():
+    seen = []
+    choose_statements(TRUE_SENTENCES, generate=lambda system, user: seen.append((system, user)) or '["queue"]')
+    system, user = seen[0]
+    assert json.loads(user) == TRUE_SENTENCES
+    assert "at most 3" in system
+
+
+def test_an_answer_that_is_not_text_is_refused():
+    assert parse_choice(None, TRUE_SENTENCES, 3) is None
+
+
+# --- the numbers behind the sentences ----------------------------------------
+
+
+def test_values_are_added_up_over_products_and_reasons():
+    facts = parse_metrics_text(METRICS)
+    assert (facts["queue_depth_total"], facts["stock_remaining_total"]) == (150, 15)
+    assert facts["rejected_by_reason"] == {"rate_limited": 12, "bot_suspected": 4}
+    assert facts["checkouts_rejected_total"] == 16
+
+
+def test_large_values_are_read():
+    """Prometheus writes a million as 1e+06. It used to be skipped and shown as 0."""
+    facts = parse_metrics_text("flashbuy_sse_connections_open 1e+06\n")
+    assert facts["sse_connections_open"] == 1_000_000
+
+
+# --- tickets -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "status, sentence",
+    [
+        ({"position": 41, "admitted": False}, "You are waiting at position 41. A waiting time is not available."),
+        ({"position": None, "admitted": True, "admission_token": "t"}, "You can check out now."),
+        (
+            {"position": None, "admitted": False, "admission_token": None, "admission_expired": True},
+            "Your time to check out has run out. Join the waiting room again to get a new place.",
+        ),
+        ({"position": None, "admitted": False}, "The status of this ticket could not be determined."),
+    ],
+)
+def test_each_ticket_state_has_one_sentence(status, sentence):
+    assert explain_ticket_status(status) == sentence
+
+
+# --- through the API ---------------------------------------------------------
+
+
+async def test_an_expired_ticket_is_explained_by_the_real_endpoint(public_client):
+    """The old text said "could not be determined" here."""
+    from app.redis_client import get_redis
+    from app.waiting_room import consume_admission_token
+    from tests.test_waiting_room import _admit, _create_product
+
+    product = await _create_product(public_client)
+    join = await public_client.post(
+        "/waiting-room/join", json={"product_id": product["id"], "buyer_id": "slow"}
+    )
+    ticket = join.json()["ticket_id"]
+    url = f"/waiting-room/explain/{ticket}"
+    assert "position 1" in (await public_client.get(url)).json()["explanation"]
+
+    redis = await get_redis()
+    await _admit(redis, batch_size=1)
+    assert (await public_client.get(url)).json()["explanation"] == "You can check out now."
+
+    token = (await public_client.get(f"/waiting-room/status/{ticket}")).json()["admission_token"]
+    await consume_admission_token(redis, token)  # same effect in Redis as running out of time
+    assert "run out" in (await public_client.get(url)).json()["explanation"]
+
+
+async def test_a_slow_model_does_not_stop_the_server(public_client, monkeypatch):
+    import asyncio
+    import time
+
+    from app import llm_grounding
+
+    def slow(system, user):
+        time.sleep(1.0)
+        return '["queue"]'
+
+    monkeypatch.setattr(llm_grounding, "_real_generate", slow)
+    # Start the clock first: a blocked server also delays the sleep below.
+    start = time.perf_counter()
+    briefing = asyncio.create_task(public_client.get("/ops/incident-briefing"))
+    await asyncio.sleep(0.1)
+    assert (await public_client.get("/metrics")).status_code == 200
+    assert time.perf_counter() - start < 0.8
+    body = (await briefing).json()
+    assert body["chosen_by_ai"] and body["briefing"].startswith("Queue length")
+    assert "stock_remaining_total" in body["facts"]

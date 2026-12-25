@@ -1,5 +1,7 @@
 """Internal operator-facing endpoints. Not part of the buyer-facing API."""
 
+import asyncio
+
 from fastapi import APIRouter
 from prometheus_client import generate_latest
 
@@ -10,20 +12,20 @@ router = APIRouter(prefix="/ops", tags=["ops"])
 
 @router.get("/incident-briefing")
 async def incident_briefing() -> dict:
-    """A plain-English on-call briefing built from the same numbers GET
-    /metrics already serves (app/incident_briefing.py). An LLM call if
-    ANTHROPIC_API_KEY is configured; a deterministic templated summary
-    otherwise or if the model's narrative can't be verified grounded against
-    the real snapshot -- never a fabricated root cause or trend.
+    """A short on-call briefing from the numbers GET /metrics serves.
 
-    Not authenticated. In a real deployment this would sit behind the same
-    internal-only access control as /metrics itself (this repo does not add
-    auth to /metrics either) -- documented here rather than silently assumed.
+    Every sentence is written by the program. If ANTHROPIC_API_KEY is set, a
+    model chooses which three to show, so `facts` always holds all values.
+
+    Not authenticated, like /metrics itself. A real deployment would keep both
+    behind internal-only access.
     """
     metrics_text = generate_latest().decode("utf-8")
-    result = build_incident_briefing(metrics_text)
+    # In a thread: a slow model must not stop this server from selling.
+    result = await asyncio.to_thread(build_incident_briefing, metrics_text)
     return {
         "briefing": result.text,
-        "ai_generated": result.grounded,
+        "chosen_by_ai": result.chosen_by_ai,
         "llm_available": result.llm_available,
+        "facts": result.facts,
     }

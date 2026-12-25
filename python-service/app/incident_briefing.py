@@ -1,32 +1,20 @@
-"""Grounded plain-English on-call briefing built from FlashBuy's own
-Prometheus metrics (the same text GET /metrics already serves).
+"""A short on-call briefing from the numbers GET /metrics serves.
 
-Same grounding discipline as app/ticket_explainer.py, applied to a harder
-case: here the model is handed several real numbers at once (queue depth,
-outstanding tokens, rejection counts by reason) and has to narrate a
-briefing without inventing a root cause, a trend, or a number that was not
-actually in the scrape. app/llm_grounding.generate_grounded() is the same
-independent check in both features -- it does not know or care which
-feature called it.
+The program writes every sentence (`build_statements`). A language model, if
+one is configured, only chooses which come first. See app/llm_grounding.py.
+
+The numbers belong to the one replica that answers, not to all three, and the
+sentences say so.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
-from app.llm_grounding import Generator, GroundedResult, generate_grounded
+from app.llm_grounding import Generator, choose_statements
 
-_SYSTEM_PROMPT = (
-    "You write a short on-call briefing (2-4 sentences) for a flash-sale "
-    "checkout system, from the real metrics snapshot given below. Use ONLY "
-    "the numbers given. Never invent a count, a percentage, a trend over "
-    "time, or a root cause the numbers don't directly support -- a single "
-    "snapshot cannot show a trend, so do not claim one is rising or falling. "
-    "If a number is zero or looks healthy, say so plainly instead of "
-    "inventing a concern."
-)
-
-_GAUGE_RE = re.compile(r"^(\w+)(?:\{([^}]*)\})?\s+(-?\d+(?:\.\d+)?)\s*$", re.M)
+_GAUGE_RE = re.compile(r"^(\w+)(?:\{([^}]*)\})?\s+(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*$", re.M)
 
 
 def parse_metrics_text(text: str) -> dict:
@@ -68,51 +56,38 @@ def parse_metrics_text(text: str) -> dict:
     }
 
 
-def _numeric_facts(facts: dict) -> list[float]:
-    numbers = [
-        facts["queue_depth_total"],
-        facts["stock_remaining_total"],
-        facts["admission_tokens_outstanding"],
-        facts["sse_connections_open"],
-        facts["checkouts_succeeded_total"],
-        facts["checkouts_rejected_total"],
-    ]
-    numbers.extend(facts["rejected_by_reason"].values())
-    return numbers
+def build_statements(facts: dict) -> dict[str, str]:
+    """One true sentence per value. No causes and no trends: one snapshot
+    cannot show either."""
+    statements = {
+        "queue": f"Queue length this server last saw: {facts['queue_depth_total']:.0f}.",
+        "stock": f"Stock this server last saw: {facts['stock_remaining_total']:.0f} units.",
+        "tokens": f"Unused checkout tokens this server last counted: {facts['admission_tokens_outstanding']:.0f}.",
+        "connections": f"Open live connections on this server: {facts['sse_connections_open']:.0f}.",
+        "reserved": f"Units reserved through this server since it started: {facts['checkouts_succeeded_total']:.0f}.",
+    }
+    for reason, count in sorted(facts["rejected_by_reason"].items()):
+        statements[f"refused_{reason}"] = (
+            f"Requests this server refused since it started, reason {reason}: {count:.0f}."
+        )
+    return statements
 
 
-def _fallback_text(facts: dict) -> str:
-    """Deterministic, always-correct-by-construction briefing, used whenever
-    the model can't be verified grounded or isn't configured at all."""
-    reasons = ", ".join(f"{k}={v:g}" for k, v in sorted(facts["rejected_by_reason"].items())) or "none"
-    return (
-        f"Queue depth {facts['queue_depth_total']:g}, "
-        f"stock remaining {facts['stock_remaining_total']:g}, "
-        f"outstanding admission tokens {facts['admission_tokens_outstanding']:g}, "
-        f"open SSE connections {facts['sse_connections_open']:g}. "
-        f"Succeeded checkouts {facts['checkouts_succeeded_total']:g}, "
-        f"rejected {facts['checkouts_rejected_total']:g} ({reasons})."
-    )
+@dataclass(frozen=True)
+class Briefing:
+    text: str
+    chosen_by_ai: bool
+    llm_available: bool
+    facts: dict
 
 
-def build_incident_briefing(metrics_text: str, generate: Generator | None = None) -> GroundedResult:
+def build_incident_briefing(metrics_text: str, generate: Generator | None = None) -> Briefing:
     facts = parse_metrics_text(metrics_text)
-    reasons_line = ", ".join(f"{k}: {v:g}" for k, v in sorted(facts["rejected_by_reason"].items())) or "none"
-    user_prompt = (
-        "Current metrics snapshot:\n"
-        f"- waiting-room queue depth (all products): {facts['queue_depth_total']:g}\n"
-        f"- stock remaining (all products): {facts['stock_remaining_total']:g}\n"
-        f"- outstanding admission tokens: {facts['admission_tokens_outstanding']:g}\n"
-        f"- open SSE connections: {facts['sse_connections_open']:g}\n"
-        f"- succeeded checkouts (total): {facts['checkouts_succeeded_total']:g}\n"
-        f"- rejected joins (total): {facts['checkouts_rejected_total']:g}\n"
-        f"- rejected joins by reason: {reasons_line}\n\n"
-        "Write the on-call briefing."
-    )
-    return generate_grounded(
-        _SYSTEM_PROMPT,
-        user_prompt,
-        numeric_facts=_numeric_facts(facts),
-        fallback_text=_fallback_text(facts),
-        generate=generate,
+    statements = build_statements(facts)
+    selection = choose_statements(statements, generate=generate)
+    return Briefing(
+        text=" ".join(statements[key] for key in selection.keys),
+        chosen_by_ai=selection.chosen_by_ai,
+        llm_available=selection.llm_available,
+        facts=facts,
     )

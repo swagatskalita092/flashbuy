@@ -65,6 +65,13 @@ async def confirm_order(
             detail=f"order cannot be confirmed from status {order.status}",
         )
 
+    # The sweeper runs only every few seconds. Until 2026-12-25 an overdue
+    # reservation could be confirmed in that gap. Read the clock after the row
+    # lock, because waiting for the lock takes time too. The sweeper returns
+    # the unit to stock; this request only refuses.
+    if order.expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="reservation expired")
+
     order.status = "confirmed"
     db.add(
         OutboxEvent(

@@ -450,6 +450,8 @@ app/bot_detection.py (sliding-window recording, feature extraction, a plain-JSON
 
 Phase 8: Grounded LLM Features (Ticket Explainer + Incident Briefing)
 
+Note: this phase describes the first version. Phase 10 replaces it.
+
 8.1 Why this phase exists
 
 Phase 7 added classical ML (a logistic-regression timing classifier). This phase adds the thing that was still missing: an actual LLM-generation feature, with the actual failure class that comes with one -- a confident, well-formatted answer that is simply wrong. Two features share one grounding pipeline: GET /waiting-room/explain/{ticket_id} narrates a ticket's real status; GET /ops/incident-briefing narrates a plain-English on-call summary from the same numbers GET /metrics already serves.
@@ -479,6 +481,18 @@ Root cause: the token was read in one step and deleted in a later one. This is t
 The fix puts the token on the order row in a unique column, so PostgreSQL decides. Three more holes from the same review are closed: the test header that skipped the queue, the made-up client address, and confirming an order by its id alone. Details are in docs/failure-modes.md, 7 and 8.
 
 Checked with 12 new tests (65 in total). Each protection was removed once, and every time at least one new test failed. The attack was also repeated against three replicas behind Caddy. The recorded load tests were not run again after this change.
+
+Phase 10: Two smaller gaps (25 December 2026)
+
+Two audits of this project, run to compare audit instructions, reported two more problems. Both were reproduced and fixed.
+
+An overdue reservation could be confirmed until the sweeper reached it. Confirm now checks the time itself, after it has the row lock. See docs/failure-modes.md, 9.
+
+The number check from Phase 8 accepted false sentences, such as "41 minutes" when 41 was a position. Phase 8 already admitted that causes without numbers slip through, and the problem was bigger than that. The model no longer writes text at all: it chooses among sentences the program wrote. The ticket explainer lost its model, because four states need four sentences.
+
+While fixing this, two hidden problems showed up. A slow model call blocked the whole server, checkouts included, and now runs in a thread. Values from one million up are written as 1e+06 by Prometheus and were read as 0.
+
+One new test was useless at first. It should have failed when the thread was removed, but still passed, because its clock started too late. Removing each protection once is what showed it.
 
 <a name="principles"></a>
 

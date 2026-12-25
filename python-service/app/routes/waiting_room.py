@@ -136,12 +136,7 @@ async def waiting_room_status(ticket_id: uuid.UUID) -> dict:
 
 @router.get("/explain/{ticket_id}")
 async def waiting_room_explain(ticket_id: uuid.UUID) -> dict:
-    """Plain-English status for one ticket, grounded in the real fetched
-    state (app/ticket_explainer.py). An LLM call if ANTHROPIC_API_KEY is
-    configured; a deterministic, always-correct templated sentence
-    otherwise or if the model's answer can't be verified grounded -- this
-    endpoint never ships a fabricated position or ETA.
-    """
+    """One plain sentence for one ticket (app/ticket_explainer.py)."""
     try:
         redis = await get_redis()
         status_dict = await get_ticket_status(redis, str(ticket_id))
@@ -151,13 +146,7 @@ async def waiting_room_explain(ticket_id: uuid.UUID) -> dict:
         raise
     if status_dict is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ticket not found")
-    result = explain_ticket_status(status_dict)
-    return {
-        "ticket_id": str(ticket_id),
-        "explanation": result.text,
-        "ai_generated": result.grounded,
-        "llm_available": result.llm_available,
-    }
+    return {"ticket_id": str(ticket_id), "explanation": explain_ticket_status(status_dict)}
 
 
 def _sse_data(payload: str) -> str:

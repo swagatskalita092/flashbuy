@@ -14,6 +14,7 @@ from app.db import apply_schema
 from app.models import Order
 from app.rate_limit import JOIN_LIMIT_PER_IP_PER_MINUTE
 from app.redis_client import get_redis
+from app.reservations import expire_reservations
 from app.routes import checkout as checkout_module
 from tests.conftest import TEST_BYPASS_HEADER, order_token, unique_key
 from tests.test_waiting_room import _admit, _create_product
@@ -222,3 +223,51 @@ async def test_old_database_gets_the_new_columns(db_engine):
             )
         )
     assert unique == 1
+
+
+async def _make_overdue(session_factory) -> None:
+    async with session_factory() as session:
+        await session.execute(text("UPDATE orders SET expires_at = now() - interval '1 second'"))
+        await session.commit()
+
+
+async def test_an_overdue_reservation_cannot_be_confirmed(client, session_factory):
+    """The sweeper has not run yet. This returned 200 before."""
+    product = await _create_product(client, stock=1)
+    checkout = await client.post("/checkout", json=_purchase(product["id"], "late", None))
+    await _make_overdue(session_factory)
+
+    late = await client.post(f"/orders/{checkout.json()['id']}/confirm", headers=order_token(checkout))
+    assert late.status_code == 409
+    assert late.json()["detail"] == "reservation expired"
+
+    async with session_factory() as session:
+        assert await session.scalar(text("SELECT count(*) FROM outbox_events")) == 0
+        assert await expire_reservations(session) == 1
+    assert await _stock(client, product["id"]) == 1
+
+
+async def test_a_confirmed_order_stays_confirmed_after_the_time(client, session_factory):
+    product = await _create_product(client, stock=1)
+    checkout = await client.post("/checkout", json=_purchase(product["id"], "buyer", None))
+    url = f"/orders/{checkout.json()['id']}/confirm"
+    assert (await client.post(url, headers=order_token(checkout))).status_code == 200
+    await _make_overdue(session_factory)
+
+    async with session_factory() as session:
+        assert await expire_reservations(session) == 0
+    assert (await client.post(url, headers=order_token(checkout))).status_code == 200
+
+
+async def test_time_spent_waiting_for_the_lock_counts(client, session_factory):
+    """The request starts in time, but gets the row only after the deadline."""
+    product = await _create_product(client, stock=1)
+    checkout = await client.post("/checkout", json=_purchase(product["id"], "buyer", None))
+    async with session_factory() as other:
+        await other.execute(text("UPDATE orders SET expires_at = now() + interval '0.5 seconds'"))
+        confirm = asyncio.create_task(
+            client.post(f"/orders/{checkout.json()['id']}/confirm", headers=order_token(checkout))
+        )
+        await asyncio.sleep(1.0)
+        await other.commit()
+    assert (await confirm).status_code == 409
